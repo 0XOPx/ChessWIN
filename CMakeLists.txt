@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(chess_for_windows VERSION 1.0.0 LANGUAGES CXX)
+project(chess_for_windows VERSION 1.0.2 LANGUAGES CXX)
 
 if(WIN32)
     add_executable(chess WIN32 src/main.cpp)
