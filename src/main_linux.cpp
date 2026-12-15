@@ -3,153 +3,378 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cctype>
+#include <limits>
 #include <string>
 #include <vector>
 
 namespace {
+constexpr int board_size = 8;
+constexpr int square_size = 76;
+constexpr int board_left = 24;
+constexpr int board_top = 82;
+constexpr int window_width = 760;
+constexpr int window_height = 760;
 using board_type = std::array<char, 64>;
-struct chess_move { int from; int to; };
-board_type board;
-bool white_turn = true;
-int selected = -1;
-std::vector<chess_move> choices;
-bool finished = false;
-std::string status = "white to move";
+
+struct chess_move {
+    int from = -1;
+    int to = -1;
+    char promotion = 0;
+    bool en_passant = false;
+    bool castle = false;
+};
+
+struct game_state {
+    board_type board{};
+    bool white_to_move = true;
+    bool white_king_side = true;
+    bool white_queen_side = true;
+    bool black_king_side = true;
+    bool black_queen_side = true;
+    int en_passant_square = -1;
+};
+
+game_state game;
+int selected_square = -1;
+std::vector<chess_move> selected_moves;
+std::string status_text = "your move";
+bool versus_computer = true;
+bool game_over = false;
 SDL_Window* window = nullptr;
 SDL_Renderer* renderer = nullptr;
 TTF_Font* font = nullptr;
-constexpr int tile = 88;
-constexpr int origin_x = 28;
-constexpr int origin_y = 92;
 
-bool white_piece(char p) { return p >= 'a' && p <= 'z'; }
-bool black_piece(char p) { return p >= 'A' && p <= 'Z'; }
-bool side(char p, bool white) { return white ? white_piece(p) : black_piece(p); }
-char kind(char p) { return static_cast<char>(std::tolower(static_cast<unsigned char>(p))); }
-int file_of(int s) { return s % 8; }
-int rank_of(int s) { return s / 8; }
-bool inside(int f, int r) { return f >= 0 && f < 8 && r >= 0 && r < 8; }
-int at(int f, int r) { return r * 8 + f; }
+bool is_white(char piece) { return piece >= 'a' && piece <= 'z'; }
+bool is_black(char piece) { return piece >= 'A' && piece <= 'Z'; }
+bool is_side(char piece, bool white) { return white ? is_white(piece) : is_black(piece); }
+char piece_kind(char piece) { return static_cast<char>(piece >= 'A' && piece <= 'Z' ? piece - 'A' + 'a' : piece); }
+int file_of(int square) { return square % 8; }
+int rank_of(int square) { return square / 8; }
+bool inside(int file, int rank) { return file >= 0 && file < 8 && rank >= 0 && rank < 8; }
+int square_at(int file, int rank) { return rank * 8 + file; }
 
-void reset() {
-    const char* rows[] = {"RNBQKBNR", "PPPPPPPP", "........", "........", "........", "........", "pppppppp", "rnbqkbnr"};
-    for (int r = 0; r < 8; ++r) for (int f = 0; f < 8; ++f) board[at(f, r)] = rows[r][f] == '.' ? 0 : rows[r][f];
-    white_turn = true;
-    selected = -1;
-    choices.clear();
-    finished = false;
-    status = "white to move";
+game_state initial_state() {
+    game_state state;
+    const char* rows[8] = {
+        "RNBQKBNR", "PPPPPPPP", "........", "........",
+        "........", "........", "pppppppp", "rnbqkbnr"
+    };
+    for (int rank = 0; rank < 8; ++rank) {
+        for (int file = 0; file < 8; ++file) {
+            char piece = rows[rank][file];
+            state.board[square_at(file, rank)] = piece == '.' ? 0 : piece;
+        }
+    }
+    return state;
 }
 
-bool attacked(int target, bool by_white) {
-    int tf = file_of(target), tr = rank_of(target);
+int king_square(const game_state& state, bool white) {
+    char king = white ? 'k' : 'K';
+    for (int i = 0; i < 64; ++i) if (state.board[i] == king) return i;
+    return -1;
+}
+
+bool square_attacked(const game_state& state, int target, bool by_white) {
+    int tf = file_of(target);
+    int tr = rank_of(target);
     int pawn_rank = tr + (by_white ? 1 : -1);
-    for (int df : {-1, 1}) if (inside(tf + df, pawn_rank) && board[at(tf + df, pawn_rank)] == (by_white ? 'p' : 'P')) return true;
-    constexpr int knight[8][2] = {{1,2},{2,1},{2,-1},{1,-2},{-1,-2},{-2,-1},{-2,1},{-1,2}};
-    for (const auto& d : knight) if (inside(tf + d[0], tr + d[1]) && board[at(tf + d[0], tr + d[1])] == (by_white ? 'n' : 'N')) return true;
-    for (int df = -1; df <= 1; ++df) for (int dr = -1; dr <= 1; ++dr) {
-        if (!df && !dr) continue;
-        if (inside(tf + df, tr + dr) && board[at(tf + df, tr + dr)] == (by_white ? 'k' : 'K')) return true;
+    for (int df : {-1, 1}) {
+        int f = tf + df;
+        if (inside(f, pawn_rank) && state.board[square_at(f, pawn_rank)] == (by_white ? 'p' : 'P')) return true;
     }
-    constexpr int rays[8][2] = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};
-    for (int i = 0; i < 8; ++i) {
-        int f = tf + rays[i][0], r = tr + rays[i][1], distance = 1;
+    constexpr int knight_offsets[8][2] = {
+        {1, 2}, {2, 1}, {2, -1}, {1, -2},
+        {-1, -2}, {-2, -1}, {-2, 1}, {-1, 2}
+    };
+    for (const auto& offset : knight_offsets) {
+        int f = tf + offset[0], r = tr + offset[1];
+        if (inside(f, r) && state.board[square_at(f, r)] == (by_white ? 'n' : 'N')) return true;
+    }
+    for (int df = -1; df <= 1; ++df) {
+        for (int dr = -1; dr <= 1; ++dr) {
+            if (df == 0 && dr == 0) continue;
+            int f = tf + df, r = tr + dr;
+            if (inside(f, r) && state.board[square_at(f, r)] == (by_white ? 'k' : 'K')) return true;
+        }
+    }
+    constexpr int directions[8][2] = {
+        {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+        {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+    };
+    for (int d = 0; d < 8; ++d) {
+        int f = tf + directions[d][0], r = tr + directions[d][1], distance = 1;
         while (inside(f, r)) {
-            char p = board[at(f, r)];
-            if (p) {
-                if (side(p, by_white)) {
-                    char k = kind(p);
-                    if (k == 'q' || (i < 4 && k == 'r') || (i >= 4 && k == 'b') || (distance == 1 && k == 'k')) return true;
+            char p = state.board[square_at(f, r)];
+            if (p != 0) {
+                if (is_side(p, by_white)) {
+                    char kind = piece_kind(p);
+                    bool diagonal = d >= 4;
+                    if (kind == 'q' || (diagonal && kind == 'b') || (!diagonal && kind == 'r')) return true;
+                    if (distance == 1 && kind == 'k') return true;
                 }
                 break;
             }
-            f += rays[i][0]; r += rays[i][1]; ++distance;
+            f += directions[d][0];
+            r += directions[d][1];
+            ++distance;
         }
     }
     return false;
 }
 
-bool check(bool white) {
-    int king = -1;
-    for (int i = 0; i < 64; ++i) if (board[i] == (white ? 'k' : 'K')) king = i;
-    return king < 0 || attacked(king, !white);
+bool in_check(const game_state& state, bool white) {
+    int king = king_square(state, white);
+    return king < 0 || square_attacked(state, king, !white);
 }
 
-std::vector<chess_move> legal_moves(bool white) {
-    std::vector<chess_move> result;
-    constexpr int knight[8][2] = {{1,2},{2,1},{2,-1},{1,-2},{-1,-2},{-2,-1},{-2,1},{-1,2}};
-    constexpr int rays[8][2] = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};
-    for (int from = 0; from < 64; ++from) {
-        char p = board[from];
-        if (!side(p, white)) continue;
-        int f = file_of(from), r = rank_of(from);
-        char k = kind(p);
-        std::vector<int> targets;
-        if (k == 'p') {
-            int dir = white ? -1 : 1;
-            if (inside(f, r + dir) && !board[at(f, r + dir)]) {
-                targets.push_back(at(f, r + dir));
-                int start = white ? 6 : 1;
-                if (r == start && !board[at(f, r + dir * 2)]) targets.push_back(at(f, r + dir * 2));
-            }
-            for (int df : {-1, 1}) if (inside(f + df, r + dir) && board[at(f + df, r + dir)] && side(board[at(f + df, r + dir)], !white)) targets.push_back(at(f + df, r + dir));
-        } else if (k == 'n') {
-            for (const auto& d : knight) if (inside(f + d[0], r + d[1])) {
-                int to = at(f + d[0], r + d[1]);
-                if (!board[to] || side(board[to], !white)) targets.push_back(to);
-            }
-        } else if (k == 'k') {
-            for (int df = -1; df <= 1; ++df) for (int dr = -1; dr <= 1; ++dr) if ((df || dr) && inside(f + df, r + dr)) {
-                int to = at(f + df, r + dr);
-                if (!board[to] || side(board[to], !white)) targets.push_back(to);
-            }
+void apply_move(game_state& state, const chess_move& m) {
+    char piece = state.board[m.from];
+    char captured = state.board[m.to];
+    int from_file = file_of(m.from), to_file = file_of(m.to);
+    int from_rank = rank_of(m.from), to_rank = rank_of(m.to);
+    if (piece_kind(piece) == 'k') {
+        if (is_white(piece)) {
+            state.white_king_side = false;
+            state.white_queen_side = false;
         } else {
-            for (int d = 0; d < 8; ++d) {
-                if (k == 'b' && d < 4) continue;
-                if (k == 'r' && d >= 4) continue;
-                int nf = f + rays[d][0], nr = r + rays[d][1];
-                while (inside(nf, nr)) {
-                    int to = at(nf, nr);
-                    if (!board[to]) targets.push_back(to);
-                    else {
-                        if (side(board[to], !white)) targets.push_back(to);
-                        break;
-                    }
-                    nf += rays[d][0]; nr += rays[d][1];
+            state.black_king_side = false;
+            state.black_queen_side = false;
+        }
+        if (m.castle) {
+            int rook_from = square_at(to_file == 6 ? 7 : 0, from_rank);
+            int rook_to = square_at(to_file == 6 ? 5 : 3, from_rank);
+            state.board[rook_to] = state.board[rook_from];
+            state.board[rook_from] = 0;
+        }
+    }
+    if (piece_kind(piece) == 'r') {
+        if (m.from == square_at(0, 0)) state.black_queen_side = false;
+        if (m.from == square_at(7, 0)) state.black_king_side = false;
+        if (m.from == square_at(0, 7)) state.white_queen_side = false;
+        if (m.from == square_at(7, 7)) state.white_king_side = false;
+    }
+    if (captured == 'R' && m.to == square_at(0, 0)) state.black_queen_side = false;
+    if (captured == 'R' && m.to == square_at(7, 0)) state.black_king_side = false;
+    if (captured == 'r' && m.to == square_at(0, 7)) state.white_queen_side = false;
+    if (captured == 'r' && m.to == square_at(7, 7)) state.white_king_side = false;
+    state.board[m.from] = 0;
+    if (m.en_passant) state.board[square_at(to_file, from_rank)] = 0;
+    state.board[m.to] = m.promotion ? (is_white(piece) ? m.promotion : static_cast<char>(m.promotion - 'a' + 'A')) : piece;
+    state.en_passant_square = -1;
+    if (piece_kind(piece) == 'p' && std::abs(to_rank - from_rank) == 2) {
+        state.en_passant_square = square_at(from_file, (from_rank + to_rank) / 2);
+    }
+    state.white_to_move = !state.white_to_move;
+}
+
+std::vector<chess_move> pseudo_moves(const game_state& state, bool white) {
+    std::vector<chess_move> moves;
+    auto add = [&](int from, int to, bool ep = false, bool castle = false) {
+        moves.push_back(chess_move{from, to, 0, ep, castle});
+    };
+    for (int from = 0; from < 64; ++from) {
+        char piece = state.board[from];
+        if (!is_side(piece, white)) continue;
+        int f = file_of(from), r = rank_of(from);
+        char kind = piece_kind(piece);
+        if (kind == 'p') {
+            int direction = white ? -1 : 1;
+            int start_rank = white ? 6 : 1;
+            int promotion_rank = white ? 0 : 7;
+            int next_rank = r + direction;
+            if (inside(f, next_rank) && state.board[square_at(f, next_rank)] == 0) {
+                int to = square_at(f, next_rank);
+                if (next_rank == promotion_rank) {
+                    for (char promotion : {'q', 'r', 'b', 'n'}) moves.push_back(chess_move{from, to, promotion, false, false});
+                } else {
+                    add(from, to);
+                    int double_rank = r + direction * 2;
+                    if (r == start_rank && state.board[square_at(f, double_rank)] == 0) add(from, square_at(f, double_rank));
                 }
             }
+            for (int df : {-1, 1}) {
+                int nf = f + df;
+                if (!inside(nf, next_rank)) continue;
+                int to = square_at(nf, next_rank);
+                char target = state.board[to];
+                if (target != 0 && is_side(target, !white)) {
+                    if (next_rank == promotion_rank) {
+                        for (char promotion : {'q', 'r', 'b', 'n'}) moves.push_back(chess_move{from, to, promotion, false, false});
+                    } else add(from, to);
+                } else if (to == state.en_passant_square) add(from, to, true);
+            }
+        } else if (kind == 'n') {
+            constexpr int offsets[8][2] = {
+                {1, 2}, {2, 1}, {2, -1}, {1, -2},
+                {-1, -2}, {-2, -1}, {-2, 1}, {-1, 2}
+            };
+            for (const auto& offset : offsets) {
+                int nf = f + offset[0], nr = r + offset[1];
+                if (!inside(nf, nr)) continue;
+                char target = state.board[square_at(nf, nr)];
+                if (target == 0 || is_side(target, !white)) add(from, square_at(nf, nr));
+            }
+        } else if (kind == 'b' || kind == 'r' || kind == 'q') {
+            constexpr int directions[8][2] = {
+                {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+                {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+            };
+            for (int d = 0; d < 8; ++d) {
+                bool diagonal = d >= 4;
+                if (kind == 'b' && !diagonal) continue;
+                if (kind == 'r' && diagonal) continue;
+                int nf = f + directions[d][0], nr = r + directions[d][1];
+                while (inside(nf, nr)) {
+                    int to = square_at(nf, nr);
+                    char target = state.board[to];
+                    if (target == 0) add(from, to);
+                    else {
+                        if (is_side(target, !white)) add(from, to);
+                        break;
+                    }
+                    nf += directions[d][0];
+                    nr += directions[d][1];
+                }
+            }
+        } else if (kind == 'k') {
+            for (int df = -1; df <= 1; ++df) {
+                for (int dr = -1; dr <= 1; ++dr) {
+                    if (df == 0 && dr == 0) continue;
+                    int nf = f + df, nr = r + dr;
+                    if (!inside(nf, nr)) continue;
+                    char target = state.board[square_at(nf, nr)];
+                    if (target == 0 || is_side(target, !white)) add(from, square_at(nf, nr));
+                }
+            }
+            int home_rank = white ? 7 : 0;
+            bool king_side = white ? state.white_king_side : state.black_king_side;
+            bool queen_side = white ? state.white_queen_side : state.black_queen_side;
+            char rook = white ? 'r' : 'R';
+            if (r == home_rank && f == 4 && !in_check(state, white)) {
+                if (king_side && state.board[square_at(5, home_rank)] == 0 &&
+                    state.board[square_at(6, home_rank)] == 0 &&
+                    state.board[square_at(7, home_rank)] == rook &&
+                    !square_attacked(state, square_at(5, home_rank), !white) &&
+                    !square_attacked(state, square_at(6, home_rank), !white)) add(from, square_at(6, home_rank), false, true);
+                if (queen_side && state.board[square_at(1, home_rank)] == 0 &&
+                    state.board[square_at(2, home_rank)] == 0 &&
+                    state.board[square_at(3, home_rank)] == 0 &&
+                    state.board[square_at(0, home_rank)] == rook &&
+                    !square_attacked(state, square_at(3, home_rank), !white) &&
+                    !square_attacked(state, square_at(2, home_rank), !white)) add(from, square_at(2, home_rank), false, true);
+            }
         }
-        for (int to : targets) {
-            char captured = board[to];
-            board[to] = p;
-            board[from] = 0;
-            if (k == 'p' && (rank_of(to) == 0 || rank_of(to) == 7)) board[to] = white ? 'q' : 'Q';
-            bool safe = !check(white);
-            board[from] = p;
-            board[to] = captured;
-            if (safe) result.push_back({from, to});
-        }
+    }
+    return moves;
+}
+
+std::vector<chess_move> legal_moves(const game_state& state, bool white) {
+    std::vector<chess_move> result;
+    for (const chess_move& m : pseudo_moves(state, white)) {
+        game_state next = state;
+        apply_move(next, m);
+        if (!in_check(next, white)) result.push_back(m);
     }
     return result;
 }
 
-void update_status() {
-    auto moves = legal_moves(white_turn);
-    if (moves.empty()) {
-        finished = true;
-        status = check(white_turn) ? (white_turn ? "checkmate - black wins" : "checkmate - white wins") : "draw - stalemate";
-    } else {
-        finished = false;
-        status = white_turn ? "white to move" : "black to move";
-        if (check(white_turn)) status += " - check";
+int piece_value(char piece) {
+    switch (piece_kind(piece)) {
+        case 'p': return 100;
+        case 'n': return 320;
+        case 'b': return 335;
+        case 'r': return 500;
+        case 'q': return 900;
+        case 'k': return 20000;
+        default: return 0;
     }
 }
 
-void draw_text_block(int x, int y, const std::string& value, int size) {
+int evaluate(const game_state& state) {
+    int score = 0;
+    for (int i = 0; i < 64; ++i) {
+        char piece = state.board[i];
+        if (!piece) continue;
+        int value = piece_value(piece);
+        int advance = is_white(piece) ? 6 - rank_of(i) : rank_of(i) - 1;
+        if (piece_kind(piece) == 'p') value += advance * 7;
+        if (piece_kind(piece) == 'n' || piece_kind(piece) == 'b') {
+            int center_distance = std::abs(file_of(i) * 2 - 7) + std::abs(rank_of(i) * 2 - 7);
+            value += 28 - center_distance * 3;
+        }
+        score += is_white(piece) ? value : -value;
+    }
+    return score;
+}
+
+int minimax(const game_state& state, int depth, int alpha, int beta) {
+    if (depth == 0) return evaluate(state);
+    std::vector<chess_move> moves = legal_moves(state, state.white_to_move);
+    if (moves.empty()) {
+        if (in_check(state, state.white_to_move)) return state.white_to_move ? -30000 - depth : 30000 + depth;
+        return 0;
+    }
+    std::sort(moves.begin(), moves.end(), [&](const chess_move& a, const chess_move& b) {
+        return piece_value(state.board[a.to]) > piece_value(state.board[b.to]);
+    });
+    if (state.white_to_move) {
+        int best = std::numeric_limits<int>::min();
+        for (const chess_move& m : moves) {
+            game_state next = state;
+            apply_move(next, m);
+            best = std::max(best, minimax(next, depth - 1, alpha, beta));
+            alpha = std::max(alpha, best);
+            if (beta <= alpha) break;
+        }
+        return best;
+    }
+    int best = std::numeric_limits<int>::max();
+    for (const chess_move& m : moves) {
+        game_state next = state;
+        apply_move(next, m);
+        best = std::min(best, minimax(next, depth - 1, alpha, beta));
+        beta = std::min(beta, best);
+        if (beta <= alpha) break;
+    }
+    return best;
+}
+
+chess_move computer_move(const game_state& state) {
+    std::vector<chess_move> moves = legal_moves(state, false);
+    chess_move best_move = moves.front();
+    int best_score = std::numeric_limits<int>::max();
+    for (const chess_move& m : moves) {
+        game_state next = state;
+        apply_move(next, m);
+        int score = minimax(next, 2, std::numeric_limits<int>::min() + 1, std::numeric_limits<int>::max());
+        if (score < best_score) {
+            best_score = score;
+            best_move = m;
+        }
+    }
+    return best_move;
+}
+
+void update_status() {
+    std::vector<chess_move> moves = legal_moves(game, game.white_to_move);
+    if (moves.empty()) {
+        game_over = true;
+        status_text = in_check(game, game.white_to_move)
+            ? (game.white_to_move ? "checkmate - black wins" : "checkmate - white wins")
+            : "draw - stalemate";
+        return;
+    }
+    game_over = false;
+    status_text = versus_computer
+        ? (game.white_to_move ? "your move" : "computer is thinking")
+        : (game.white_to_move ? "white to move" : "black to move");
+    if (in_check(game, game.white_to_move)) status_text += " - check";
+}
+
+void draw_text(const std::string& value, int x, int y, SDL_Color color, int size, bool bold = false) {
     if (!font) return;
     TTF_SetFontSize(font, size);
-    SDL_Color color{245, 245, 240, 255};
+    TTF_SetFontStyle(font, bold ? TTF_STYLE_BOLD : TTF_STYLE_NORMAL);
     SDL_Surface* surface = TTF_RenderUTF8_Blended(font, value.c_str(), color);
     if (!surface) return;
     SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
@@ -160,61 +385,115 @@ void draw_text_block(int x, int y, const std::string& value, int size) {
     }
     SDL_FreeSurface(surface);
 }
+
+void fill_rect(int left, int top, int right, int bottom, SDL_Color color) {
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    SDL_Rect rect{left, top, right - left, bottom - top};
+    SDL_RenderFillRect(renderer, &rect);
+}
+
+void draw_button(int left, int top, int right, int bottom, const std::string& label) {
+    fill_rect(left, top, right, bottom, SDL_Color{54, 91, 73, 255});
+    draw_text(label, left + 10, top + 8, SDL_Color{255, 255, 255, 255}, 15, true);
+}
+
+std::string piece_symbol(char piece) {
+    switch (piece_kind(piece)) {
+        case 'k': return is_white(piece) ? "♔" : "♚";
+        case 'q': return is_white(piece) ? "♕" : "♛";
+        case 'r': return is_white(piece) ? "♖" : "♜";
+        case 'b': return is_white(piece) ? "♗" : "♝";
+        case 'n': return is_white(piece) ? "♘" : "♞";
+        case 'p': return is_white(piece) ? "♙" : "♟";
+        default: return "";
+    }
+}
+
 void paint() {
-    SDL_SetRenderDrawColor(renderer, 28, 31, 35, 255);
-    SDL_RenderClear(renderer);
-    SDL_SetRenderDrawColor(renderer, 245, 245, 240, 255);
-    draw_text_block(28, 20, "chess for linux", 26);
-    SDL_SetRenderDrawColor(renderer, 190, 205, 194, 255);
-    draw_text_block(28, 58, status, 16);
-    draw_text_block(620, 24, "new game", 16);
-    for (int r = 0; r < 8; ++r) for (int f = 0; f < 8; ++f) {
-        int s = at(f, r);
-        SDL_Color color = (f + r) % 2 == 0 ? SDL_Color{232,224,202,255} : SDL_Color{105,139,112,255};
-        if (s == selected) color = {211,176,86,255};
-        for (const auto& m : choices) if (m.to == s) color = board[s] ? SDL_Color{183,105,94,255} : SDL_Color{165,190,133,255};
-        SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-        SDL_Rect square{origin_x + f * tile, origin_y + r * tile, tile, tile};
-        SDL_RenderFillRect(renderer, &square);
-        if (board[s]) {
-            SDL_SetRenderDrawColor(renderer, white_piece(board[s]) ? 250 : 28, white_piece(board[s]) ? 250 : 30, white_piece(board[s]) ? 244 : 32, 255);
-            SDL_Rect piece{square.x + 23, square.y + 18, 42, 52};
-            SDL_RenderFillRect(renderer, &piece);
-            SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, 255);
-            SDL_Rect center{piece.x + 8, piece.y + 8, 26, 36};
-            SDL_RenderFillRect(renderer, &center);
-            SDL_SetRenderDrawColor(renderer, 30, 35, 32, 255);
-            draw_text_block(square.x + 37, square.y + 32, std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(board[s])))), 24);
+    fill_rect(0, 0, window_width, window_height, SDL_Color{28, 31, 35, 255});
+    draw_text("chess for linux", 24, 20, SDL_Color{245, 245, 240, 255}, 25, true);
+    draw_text(status_text, 24, 52, SDL_Color{192, 204, 194, 255}, 15);
+    draw_button(644, 20, 740, 58, "new game");
+    draw_button(644, 64, 740, 102, versus_computer ? "vs computer" : "2 players");
+    for (int rank = 0; rank < 8; ++rank) {
+        for (int file = 0; file < 8; ++file) {
+            int square = square_at(file, rank);
+            int x = board_left + file * square_size;
+            int y = board_top + rank * square_size;
+            SDL_Color color = (file + rank) % 2 == 0
+                ? SDL_Color{232, 224, 202, 255}
+                : SDL_Color{105, 139, 112, 255};
+            if (square == selected_square) color = SDL_Color{211, 176, 86, 255};
+            for (const chess_move& m : selected_moves) {
+                if (m.to == square) color = game.board[square]
+                    ? SDL_Color{183, 105, 94, 255}
+                    : SDL_Color{165, 190, 133, 255};
+            }
+            fill_rect(x, y, x + square_size, y + square_size, color);
+            char piece = game.board[square];
+            if (piece) {
+                SDL_Color piece_color = is_white(piece)
+                    ? SDL_Color{250, 250, 244, 255}
+                    : SDL_Color{28, 30, 32, 255};
+                draw_text(piece_symbol(piece), x + 17, y + 9, piece_color, 54);
+            }
+            if (rank == 7) draw_text(std::string(1, static_cast<char>('a' + file)), x + square_size - 12, y + square_size - 17, SDL_Color{45, 48, 42, 255}, 11);
+            if (file == 0) draw_text(std::to_string(8 - rank), x + 3, y + 2, SDL_Color{45, 48, 42, 255}, 11);
         }
     }
-    SDL_SetRenderDrawColor(renderer, 185, 195, 188, 255);
-    draw_text_block(28, 814, "click a piece then a highlighted square", 16);
+    draw_text("click a piece, then a highlighted square", 24, 704, SDL_Color{185, 195, 188, 255}, 15);
+    draw_text("escape to quit", 24, 728, SDL_Color{145, 155, 150, 255}, 12);
     SDL_RenderPresent(renderer);
 }
 
-void click_board(int x, int y) {
-    int f = (x - origin_x) / tile, r = (y - origin_y) / tile;
-    if (!inside(f, r) || x < origin_x || y < origin_y) return;
-    int square = at(f, r);
-    for (const auto& m : choices) if (m.to == square) {
-        char p = board[m.from];
-        board[m.to] = p;
-        board[m.from] = 0;
-        if (kind(p) == 'p' && (rank_of(m.to) == 0 || rank_of(m.to) == 7)) board[m.to] = white_turn ? 'q' : 'Q';
-        white_turn = !white_turn;
-        selected = -1;
-        choices.clear();
-        update_status();
-        paint();
-        return;
+void refresh_game() {
+    selected_square = -1;
+    selected_moves.clear();
+    update_status();
+    paint();
+}
+
+void run_computer_turn() {
+    if (!versus_computer || game.white_to_move || game_over) return;
+    status_text = "computer is thinking";
+    paint();
+    chess_move m = computer_move(game);
+    apply_move(game, m);
+    update_status();
+    paint();
+}
+
+void start_new_game() {
+    game = initial_state();
+    refresh_game();
+}
+
+void handle_square_click(int x, int y) {
+    if (x < board_left || x >= board_left + 8 * square_size ||
+        y < board_top || y >= board_top + 8 * square_size) return;
+    int file = (x - board_left) / square_size;
+    int rank = (y - board_top) / square_size;
+    int square = square_at(file, rank);
+    for (const chess_move& m : selected_moves) {
+        if (m.to == square) {
+            apply_move(game, m);
+            selected_square = -1;
+            selected_moves.clear();
+            update_status();
+            paint();
+            run_computer_turn();
+            return;
+        }
     }
-    if (!finished && side(board[square], white_turn)) {
-        selected = square;
-        choices.clear();
-        for (const auto& m : legal_moves(white_turn)) if (m.from == square) choices.push_back(m);
+    if (!game_over && !(versus_computer && !game.white_to_move) && is_side(game.board[square], game.white_to_move)) {
+        selected_square = square;
+        selected_moves.clear();
+        for (const chess_move& m : legal_moves(game, game.white_to_move)) {
+            if (m.from == square) selected_moves.push_back(m);
+        }
     } else {
-        selected = -1;
-        choices.clear();
+        selected_square = -1;
+        selected_moves.clear();
     }
     paint();
 }
@@ -222,26 +501,63 @@ void click_board(int x, int y) {
 
 int main(int argc, char** argv) {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return 1;
-    if (TTF_Init() != 0) { SDL_Quit(); return 1; }
-    font = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20);
-    if (!font) { TTF_Quit(); SDL_Quit(); return 1; }
-    window = SDL_CreateWindow("chess for linux", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 760, 860, SDL_WINDOW_SHOWN);
-    if (!window) { TTF_CloseFont(font); TTF_Quit(); SDL_Quit(); return 1; }
+    if (TTF_Init() != 0) {
+        SDL_Quit();
+        return 1;
+    }
+    const char* font_paths[] = {
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf"
+    };
+    for (const char* path : font_paths) {
+        font = TTF_OpenFont(path, 20);
+        if (font) break;
+    }
+    if (!font) {
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+    window = SDL_CreateWindow("chess for linux", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        window_width, window_height, SDL_WINDOW_SHOWN);
+    if (!window) {
+        TTF_CloseFont(font);
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
     renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
-    if (!renderer) { SDL_DestroyWindow(window); TTF_CloseFont(font); TTF_Quit(); SDL_Quit(); return 1; }
-    reset();
+    if (!renderer) {
+        SDL_DestroyWindow(window);
+        TTF_CloseFont(font);
+        TTF_Quit();
+        SDL_Quit();
+        return 1;
+    }
+    game = initial_state();
     update_status();
     paint();
     bool running = true;
     while (running) {
         SDL_Event event;
         while (SDL_WaitEvent(&event)) {
-            if (event.type == SDL_QUIT) { running = false; break; }
+            if (event.type == SDL_QUIT) {
+                running = false;
+                break;
+            }
             if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
-                int x = event.button.x, y = event.button.y;
-                if (x >= 620 && y < 55) { reset(); update_status(); paint(); }
-                else click_board(x, y);
+                int x = event.button.x;
+                int y = event.button.y;
+                if (x >= 644 && x <= 740 && y >= 20 && y <= 58) {
+                    start_new_game();
+                } else if (x >= 644 && x <= 740 && y >= 64 && y <= 102) {
+                    versus_computer = !versus_computer;
+                    start_new_game();
+                } else {
+                    handle_square_click(x, y);
+                }
             }
             if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) running = false;
             if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_EXPOSED) paint();
