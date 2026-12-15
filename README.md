@@ -10,8 +10,10 @@ a native chess application for windows and linux, written in c++20.
 - legal move validation
 - check and checkmate detection
 - automatic queen promotion
-- play locally with two players
+- local two-player mode on Linux
 - restart the game
+
+The Windows version additionally includes castling, en passant, and a computer opponent. The Linux client currently supports standard piece movement and local two-player games.
 
 ## requirements
 
@@ -30,7 +32,7 @@ on debian or ubuntu:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential cmake libsdl2-dev
+sudo apt-get install -y build-essential cmake libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core
 ```
 
 ## build
