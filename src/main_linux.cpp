@@ -44,6 +44,7 @@ bool game_over = false;
 SDL_Window* window = nullptr;
 SDL_Renderer* renderer = nullptr;
 TTF_Font* font = nullptr;
+TTF_Font* piece_font = nullptr;
 
 bool is_white(char piece) { return piece >= 'a' && piece <= 'z'; }
 bool is_black(char piece) { return piece >= 'A' && piece <= 'Z'; }
@@ -387,6 +388,21 @@ void draw_text(const std::string& value, int x, int y, SDL_Color color, int size
     SDL_FreeSurface(surface);
 }
 
+void draw_piece_text(const std::string& value, int x, int y, SDL_Color color, int size) {
+    if (!piece_font) return;
+    TTF_SetFontSize(piece_font, size);
+    TTF_SetFontStyle(piece_font, TTF_STYLE_NORMAL);
+    SDL_Surface* surface = TTF_RenderUTF8_Blended(piece_font, value.c_str(), color);
+    if (!surface) return;
+    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
+    if (texture) {
+        SDL_Rect destination{x, y, surface->w, surface->h};
+        SDL_RenderCopy(renderer, texture, nullptr, &destination);
+        SDL_DestroyTexture(texture);
+    }
+    SDL_FreeSurface(surface);
+}
+
 void fill_rect(int left, int top, int right, int bottom, SDL_Color color) {
     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
     SDL_Rect rect{left, top, right - left, bottom - top};
@@ -478,9 +494,9 @@ void paint() {
                 int text_width = 0;
                 int text_height = 0;
                 std::string symbol = piece_symbol(piece);
-                TTF_SetFontSize(font, 53);
-                TTF_SizeUTF8(font, symbol.c_str(), &text_width, &text_height);
-                draw_text(symbol, x + (square_size - text_width) / 2, y + (square_size - text_height) / 2 - 3, piece_color, 53);
+                TTF_SetFontSize(piece_font, 53);
+                TTF_SizeUTF8(piece_font, symbol.c_str(), &text_width, &text_height);
+                draw_piece_text(symbol, x + (square_size - text_width) / 2, y + (square_size - text_height) / 2 - 3, piece_color, 53);
             }
             if (rank == 7) draw_text(std::string(1, static_cast<char>('a' + file)), x + square_size - 13, y + square_size - 17, (file + rank) % 2 == 0 ? SDL_Color{91, 99, 91, 255} : SDL_Color{224, 232, 223, 255}, 11, true);
             if (file == 0) draw_text(std::to_string(8 - rank), x + 5, y + 3, (file + rank) % 2 == 0 ? SDL_Color{91, 99, 91, 255} : SDL_Color{224, 232, 223, 255}, 11, true);
@@ -504,7 +520,7 @@ void paint() {
 
     draw_button(sidebar_left + 22, 588, 1018, 640, "New game", true);
     draw_button(sidebar_left + 22, 654, 1018, 706, versus_computer ? "Switch to 2 players" : "Play vs computer");
-    draw_text("CHESSWIN  •  v1.0.0", sidebar_left + 26, 735, muted, 11, true);
+    draw_text("CHESSWIN  •  v1.0.2", sidebar_left + 26, 735, muted, 11, true);
     SDL_RenderPresent(renderer);
 }
 
@@ -576,7 +592,18 @@ int main(int argc, char** argv) {
         font = TTF_OpenFont(path, 20);
         if (font) break;
     }
-    if (!font) {
+    const char* piece_font_paths[] = {
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf"
+    };
+    for (const char* path : piece_font_paths) {
+        piece_font = TTF_OpenFont(path, 53);
+        if (piece_font) break;
+    }
+    if (!piece_font) piece_font = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 53);
+    if (!font || !piece_font) {
+        if (font) TTF_CloseFont(font);
+        if (piece_font) TTF_CloseFont(piece_font);
         TTF_Quit();
         SDL_Quit();
         return 1;
@@ -585,6 +612,7 @@ int main(int argc, char** argv) {
         window_width, window_height, SDL_WINDOW_SHOWN);
     if (!window) {
         TTF_CloseFont(font);
+        TTF_CloseFont(piece_font);
         TTF_Quit();
         SDL_Quit();
         return 1;
@@ -594,6 +622,7 @@ int main(int argc, char** argv) {
     if (!renderer) {
         SDL_DestroyWindow(window);
         TTF_CloseFont(font);
+        TTF_CloseFont(piece_font);
         TTF_Quit();
         SDL_Quit();
         return 1;
@@ -628,6 +657,7 @@ int main(int argc, char** argv) {
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     TTF_CloseFont(font);
+    TTF_CloseFont(piece_font);
     TTF_Quit();
     SDL_Quit();
     return 0;
