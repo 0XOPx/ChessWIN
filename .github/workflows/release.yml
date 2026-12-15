@@ -30,6 +30,7 @@ jobs:
         run: cmake --build build --config Release
 
       - name: package
+        id: package
         shell: pwsh
         run: |
           $exe = "build/Release/chess for windows.exe"
@@ -39,7 +40,7 @@ jobs:
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $archive = "chess-for-windows-$tag-windows-x64.zip"
           Compress-Archive -Path $exe -DestinationPath $archive
-          "ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "archive=$archive" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: publish release
         uses: softprops/action-gh-release@v2
@@ -47,4 +48,4 @@ jobs:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           name: chess for windows ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           generate_release_notes: true
-          files: ${{ env.ARCHIVE }}
+          files: ${{ steps.package.outputs.archive }}
