@@ -9,11 +9,12 @@
 
 namespace {
 constexpr int board_size = 8;
-constexpr int square_size = 76;
-constexpr int board_left = 24;
-constexpr int board_top = 82;
-constexpr int window_width = 760;
-constexpr int window_height = 760;
+constexpr int square_size = 72;
+constexpr int board_left = 72;
+constexpr int board_top = 150;
+constexpr int window_width = 1080;
+constexpr int window_height = 820;
+constexpr int sidebar_left = 700;
 using board_type = std::array<char, 64>;
 
 struct chess_move {
@@ -392,9 +393,28 @@ void fill_rect(int left, int top, int right, int bottom, SDL_Color color) {
     SDL_RenderFillRect(renderer, &rect);
 }
 
-void draw_button(int left, int top, int right, int bottom, const std::string& label) {
-    fill_rect(left, top, right, bottom, SDL_Color{54, 91, 73, 255});
-    draw_text(label, left + 10, top + 8, SDL_Color{255, 255, 255, 255}, 15, true);
+void rounded_rect(int left, int top, int right, int bottom, int radius, SDL_Color color) {
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    for (int y = top; y < bottom; ++y) {
+        int inset = 0;
+        if (y < top + radius) {
+            int dy = top + radius - y;
+            inset = radius - static_cast<int>(std::sqrt(radius * radius - dy * dy));
+        } else if (y >= bottom - radius) {
+            int dy = y - (bottom - radius - 1);
+            inset = radius - static_cast<int>(std::sqrt(radius * radius - dy * dy));
+        }
+        SDL_RenderDrawLine(renderer, left + inset, y, right - inset - 1, y);
+    }
+}
+
+void draw_button(int left, int top, int right, int bottom, const std::string& label, bool primary = false) {
+    rounded_rect(left, top + 3, right, bottom + 3, 10, SDL_Color{9, 13, 18, 110});
+    rounded_rect(left, top, right, bottom, 10, primary ? SDL_Color{91, 145, 112, 255} : SDL_Color{43, 53, 65, 255});
+    int text_width = 0;
+    int text_height = 0;
+    TTF_SizeUTF8(font, label.c_str(), &text_width, &text_height);
+    draw_text(label, left + (right - left - text_width) / 2, top + (bottom - top - text_height) / 2, SDL_Color{245, 248, 246, 255}, 16, true);
 }
 
 std::string piece_symbol(char piece) {
@@ -409,40 +429,82 @@ std::string piece_symbol(char piece) {
     }
 }
 
+void draw_circle(int center_x, int center_y, int radius, SDL_Color color) {
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    for (int y = -radius; y <= radius; ++y) {
+        int half_width = static_cast<int>(std::sqrt(radius * radius - y * y));
+        SDL_RenderDrawLine(renderer, center_x - half_width, center_y + y, center_x + half_width, center_y + y);
+    }
+}
+
 void paint() {
-    fill_rect(0, 0, window_width, window_height, SDL_Color{28, 31, 35, 255});
-    draw_text("chess for linux", 24, 20, SDL_Color{245, 245, 240, 255}, 25, true);
-    draw_text(status_text, 24, 52, SDL_Color{192, 204, 194, 255}, 15);
-    draw_button(644, 20, 740, 58, "new game");
-    draw_button(644, 64, 740, 102, versus_computer ? "vs computer" : "2 players");
+    const SDL_Color background{18, 24, 31, 255};
+    const SDL_Color panel{28, 37, 47, 255};
+    const SDL_Color muted{151, 165, 176, 255};
+    const SDL_Color bright{239, 244, 241, 255};
+    fill_rect(0, 0, window_width, window_height, background);
+
+    rounded_rect(32, 24, window_width - 32, 100, 16, panel);
+    draw_text("CHESSWIN", 58, 42, bright, 27, true);
+    draw_text("CLASSIC CHESS", 60, 73, muted, 11, true);
+    draw_text("A simple game of strategy", 750, 54, muted, 14);
+
+    rounded_rect(48, 126, 48 + square_size * 8 + 48, 126 + square_size * 8 + 48, 18, SDL_Color{10, 14, 19, 255});
     for (int rank = 0; rank < 8; ++rank) {
         for (int file = 0; file < 8; ++file) {
             int square = square_at(file, rank);
             int x = board_left + file * square_size;
             int y = board_top + rank * square_size;
             SDL_Color color = (file + rank) % 2 == 0
-                ? SDL_Color{232, 224, 202, 255}
-                : SDL_Color{105, 139, 112, 255};
-            if (square == selected_square) color = SDL_Color{211, 176, 86, 255};
+                ? SDL_Color{232, 230, 216, 255}
+                : SDL_Color{105, 139, 119, 255};
+            if (square == selected_square) color = SDL_Color{220, 184, 100, 255};
+            bool legal_target = false;
             for (const chess_move& m : selected_moves) {
-                if (m.to == square) color = game.board[square]
-                    ? SDL_Color{183, 105, 94, 255}
-                    : SDL_Color{165, 190, 133, 255};
+                if (m.to == square) {
+                    legal_target = true;
+                    if (game.board[square]) color = SDL_Color{190, 103, 91, 255};
+                }
             }
             fill_rect(x, y, x + square_size, y + square_size, color);
             char piece = game.board[square];
+            if (legal_target && !piece) {
+                draw_circle(x + square_size / 2, y + square_size / 2, 9, SDL_Color{45, 70, 56, 115});
+            }
             if (piece) {
                 SDL_Color piece_color = is_white(piece)
-                    ? SDL_Color{250, 250, 244, 255}
-                    : SDL_Color{28, 30, 32, 255};
-                draw_text(piece_symbol(piece), x + 17, y + 9, piece_color, 54);
+                    ? SDL_Color{250, 250, 246, 255}
+                    : SDL_Color{30, 36, 39, 255};
+                int text_width = 0;
+                int text_height = 0;
+                std::string symbol = piece_symbol(piece);
+                TTF_SetFontSize(font, 53);
+                TTF_SizeUTF8(font, symbol.c_str(), &text_width, &text_height);
+                draw_text(symbol, x + (square_size - text_width) / 2, y + (square_size - text_height) / 2 - 3, piece_color, 53);
             }
-            if (rank == 7) draw_text(std::string(1, static_cast<char>('a' + file)), x + square_size - 12, y + square_size - 17, SDL_Color{45, 48, 42, 255}, 11);
-            if (file == 0) draw_text(std::to_string(8 - rank), x + 3, y + 2, SDL_Color{45, 48, 42, 255}, 11);
+            if (rank == 7) draw_text(std::string(1, static_cast<char>('a' + file)), x + square_size - 13, y + square_size - 17, (file + rank) % 2 == 0 ? SDL_Color{91, 99, 91, 255} : SDL_Color{224, 232, 223, 255}, 11, true);
+            if (file == 0) draw_text(std::to_string(8 - rank), x + 5, y + 3, (file + rank) % 2 == 0 ? SDL_Color{91, 99, 91, 255} : SDL_Color{224, 232, 223, 255}, 11, true);
         }
     }
-    draw_text("click a piece, then a highlighted square", 24, 704, SDL_Color{185, 195, 188, 255}, 15);
-    draw_text("escape to quit", 24, 728, SDL_Color{145, 155, 150, 255}, 12);
+
+    rounded_rect(sidebar_left, 126, 1040, 764, 16, panel);
+    draw_text("GAME", sidebar_left + 26, 152, muted, 12, true);
+    draw_text("White", sidebar_left + 26, 194, bright, 22, true);
+    draw_text(versus_computer ? "You" : "Player 1", sidebar_left + 26, 224, muted, 14);
+    rounded_rect(sidebar_left + 22, 270, 1018, 334, 10, SDL_Color{37, 49, 60, 255});
+    draw_text(game_over ? "GAME OVER" : (game.white_to_move ? "YOUR TURN" : (versus_computer ? "COMPUTER TURN" : "BLACK TO MOVE")), sidebar_left + 40, 284, game_over ? SDL_Color{229, 174, 115, 255} : SDL_Color{145, 204, 164, 255}, 12, true);
+    draw_text(status_text, sidebar_left + 40, 309, bright, 16, true);
+    draw_text("Black", sidebar_left + 26, 365, bright, 22, true);
+    draw_text(versus_computer ? "Computer" : "Player 2", sidebar_left + 26, 395, muted, 14);
+
+    draw_text("CONTROLS", sidebar_left + 26, 458, muted, 12, true);
+    draw_text("Select a piece to see its legal moves.", sidebar_left + 26, 486, bright, 13);
+    draw_text("Select a highlighted square to move.", sidebar_left + 26, 511, bright, 13);
+    draw_text("Escape to quit.", sidebar_left + 26, 536, muted, 12);
+
+    draw_button(sidebar_left + 22, 588, 1018, 640, "New game", true);
+    draw_button(sidebar_left + 22, 654, 1018, 706, versus_computer ? "Switch to 2 players" : "Play vs computer");
+    draw_text("CHESSWIN  •  v1.0.0", sidebar_left + 26, 735, muted, 11, true);
     SDL_RenderPresent(renderer);
 }
 
@@ -550,9 +612,9 @@ int main(int argc, char** argv) {
             if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
                 int x = event.button.x;
                 int y = event.button.y;
-                if (x >= 644 && x <= 740 && y >= 20 && y <= 58) {
+                if (x >= sidebar_left + 22 && x <= 1018 && y >= 588 && y <= 640) {
                     start_new_game();
-                } else if (x >= 644 && x <= 740 && y >= 64 && y <= 102) {
+                } else if (x >= sidebar_left + 22 && x <= 1018 && y >= 654 && y <= 706) {
                     versus_computer = !versus_computer;
                     start_new_game();
                 } else {
