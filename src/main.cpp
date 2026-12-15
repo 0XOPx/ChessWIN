@@ -9,11 +9,12 @@
 
 namespace {
 constexpr int board_size = 8;
-constexpr int square_size = 76;
-constexpr int board_left = 24;
-constexpr int board_top = 82;
-constexpr int window_width = 760;
-constexpr int window_height = 760;
+constexpr int square_size = 72;
+constexpr int board_left = 72;
+constexpr int board_top = 150;
+constexpr int window_width = 1080;
+constexpr int window_height = 820;
+constexpr int sidebar_left = 700;
 
 using board_type = std::array<char, 64>;
 
@@ -500,64 +501,132 @@ void fill_rect(HDC dc, int left, int top, int right, int bottom, COLORREF color)
     DeleteObject(brush);
 }
 
-void draw_button(HDC dc, int left, int top, int right, int bottom, const std::wstring& label) {
-    fill_rect(dc, left, top, right, bottom, RGB(54, 91, 73));
-    draw_text(dc, label, left + 14, top + 8, RGB(255, 255, 255), 17, true);
+void draw_rounded_rect(HDC dc, int left, int top, int right, int bottom, int radius, COLORREF color) {
+    HBRUSH brush = CreateSolidBrush(color);
+    HPEN pen = CreatePen(PS_SOLID, 1, color);
+    HGDIOBJ old_brush = SelectObject(dc, brush);
+    HGDIOBJ old_pen = SelectObject(dc, pen);
+    RoundRect(dc, left, top, right, bottom, radius, radius);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(brush);
+    DeleteObject(pen);
+}
+
+void draw_centered_text(HDC dc, const std::wstring& text, int left, int top, int right, int bottom, COLORREF color, int size, bool bold = false) {
+    HFONT font = CreateFontW(size, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    HFONT old_font = static_cast<HFONT>(SelectObject(dc, font));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    RECT rect{left, top, right, bottom};
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(dc, old_font);
+    DeleteObject(font);
+}
+
+void draw_button(HDC dc, int left, int top, int right, int bottom, const std::wstring& label, bool primary = false) {
+    draw_rounded_rect(dc, left, top + 3, right, bottom + 3, 18, RGB(10, 14, 19));
+    draw_rounded_rect(dc, left, top, right, bottom, 18, primary ? RGB(91, 145, 112) : RGB(43, 53, 65));
+    draw_centered_text(dc, label, left + 8, top, right - 8, bottom, RGB(245, 248, 246), 16, true);
+}
+
+void draw_circle(HDC dc, int center_x, int center_y, int radius, COLORREF color) {
+    HBRUSH brush = CreateSolidBrush(color);
+    HPEN pen = CreatePen(PS_SOLID, 1, color);
+    HGDIOBJ old_brush = SelectObject(dc, brush);
+    HGDIOBJ old_pen = SelectObject(dc, pen);
+    Ellipse(dc, center_x - radius, center_y - radius, center_x + radius, center_y + radius);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(brush);
+    DeleteObject(pen);
 }
 
 void paint_board(HDC dc) {
-    fill_rect(dc, 0, 0, window_width, window_height, RGB(28, 31, 35));
-    draw_text(dc, L"chess for windows", 24, 20, RGB(245, 245, 240), 25, true);
-    draw_text(dc, status_text, 24, 52, RGB(192, 204, 194), 15);
-    draw_button(dc, 644, 20, 740, 58, L"new game");
-    draw_button(dc, 644, 64, 740, 102, versus_computer ? L"vs computer" : L"2 players");
+    const COLORREF background = RGB(18, 24, 31);
+    const COLORREF panel = RGB(28, 37, 47);
+    const COLORREF muted = RGB(151, 165, 176);
+    const COLORREF bright = RGB(239, 244, 241);
+    fill_rect(dc, 0, 0, window_width, window_height, background);
 
+    draw_rounded_rect(dc, 32, 24, window_width - 32, 100, 24, panel);
+    draw_text(dc, L"CHESSWIN", 58, 42, bright, 27, true);
+    draw_text(dc, L"CLASSIC CHESS", 60, 73, muted, 11, true);
+    draw_text(dc, L"A simple game of strategy", 750, 54, muted, 14);
+
+    draw_rounded_rect(dc, 48, 126, 48 + square_size * 8 + 48, 126 + square_size * 8 + 48, 24, RGB(10, 14, 19));
     for (int rank = 0; rank < 8; ++rank) {
         for (int file = 0; file < 8; ++file) {
             int square = square_at(file, rank);
             int x = board_left + file * square_size;
             int y = board_top + rank * square_size;
             bool light = (file + rank) % 2 == 0;
-            COLORREF color = light ? RGB(232, 224, 202) : RGB(105, 139, 112);
-            if (square == selected_square) color = RGB(211, 176, 86);
+            COLORREF color = light ? RGB(232, 230, 216) : RGB(105, 139, 119);
+            if (square == selected_square) color = RGB(220, 184, 100);
+            bool legal_target = false;
             for (const move& m : selected_moves) {
-                if (m.to == square) color = game.board[square] ? RGB(183, 105, 94) : RGB(165, 190, 133);
+                if (m.to == square) {
+                    legal_target = true;
+                    if (game.board[square]) color = RGB(190, 103, 91);
+                }
             }
             fill_rect(dc, x, y, x + square_size, y + square_size, color);
             char piece = game.board[square];
+            if (legal_target && !piece) draw_circle(dc, x + square_size / 2, y + square_size / 2, 8, RGB(72, 99, 78));
             if (piece != 0) {
-                const wchar_t* symbols = L"";
+                const wchar_t* symbol = L"";
                 switch (piece_kind(piece)) {
-                    case 'k': symbols = L"♚"; break;
-                    case 'q': symbols = L"♛"; break;
-                    case 'r': symbols = L"♜"; break;
-                    case 'b': symbols = L"♝"; break;
-                    case 'n': symbols = L"♞"; break;
-                    case 'p': symbols = L"♟"; break;
+                    case 'k': symbol = L"♚"; break;
+                    case 'q': symbol = L"♛"; break;
+                    case 'r': symbol = L"♜"; break;
+                    case 'b': symbol = L"♝"; break;
+                    case 'n': symbol = L"♞"; break;
+                    case 'p': symbol = L"♟"; break;
                 }
-                COLORREF piece_color = is_white(piece) ? RGB(250, 250, 244) : RGB(28, 30, 32);
-                HFONT font = CreateFontW(58, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                COLORREF piece_color = is_white(piece) ? RGB(250, 250, 246) : RGB(30, 36, 39);
+                HFONT font = CreateFontW(53, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                     SYMBOL_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                     DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI Symbol");
                 HFONT old_font = static_cast<HFONT>(SelectObject(dc, font));
                 SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, piece_color);
-                TextOutW(dc, x + 13, y + 6, symbols, 1);
+                RECT piece_rect{x, y - 2, x + square_size, y + square_size - 2};
+                DrawTextW(dc, symbol, 1, &piece_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 SelectObject(dc, old_font);
                 DeleteObject(font);
             }
+            COLORREF coordinate_color = light ? RGB(91, 99, 91) : RGB(224, 232, 223);
             if (rank == 7) {
                 std::wstring file_label(1, static_cast<wchar_t>(L'a' + file));
-                draw_text(dc, file_label, x + square_size - 13, y + square_size - 19, light ? RGB(105, 139, 112) : RGB(232, 224, 202), 11, true);
+                draw_text(dc, file_label, x + square_size - 13, y + square_size - 17, coordinate_color, 11, true);
             }
             if (file == 0) {
                 std::wstring rank_label(1, static_cast<wchar_t>(L'8' - rank));
-                draw_text(dc, rank_label, x + 4, y + 3, light ? RGB(105, 139, 112) : RGB(232, 224, 202), 11, true);
+                draw_text(dc, rank_label, x + 5, y + 3, coordinate_color, 11, true);
             }
         }
     }
-    draw_text(dc, L"click a piece, then click a highlighted square", 24, 704, RGB(183, 190, 185), 14);
-    draw_text(dc, L"white pieces move first", 24, 728, RGB(130, 143, 134), 12);
+
+    draw_rounded_rect(dc, sidebar_left, 126, 1040, 764, 20, panel);
+    draw_text(dc, L"GAME", sidebar_left + 26, 152, muted, 12, true);
+    draw_text(dc, L"White", sidebar_left + 26, 194, bright, 22, true);
+    draw_text(dc, versus_computer ? L"You" : L"Player 1", sidebar_left + 26, 224, muted, 14);
+    draw_rounded_rect(dc, sidebar_left + 22, 270, 1018, 334, 16, RGB(37, 49, 60));
+    draw_text(dc, game_over ? L"GAME OVER" : (game.white_to_move ? L"YOUR TURN" : (versus_computer ? L"COMPUTER TURN" : L"BLACK TO MOVE")), sidebar_left + 40, 284, game_over ? RGB(229, 174, 115) : RGB(145, 204, 164), 12, true);
+    draw_text(dc, status_text, sidebar_left + 40, 309, bright, 16, true);
+    draw_text(dc, L"Black", sidebar_left + 26, 365, bright, 22, true);
+    draw_text(dc, versus_computer ? L"Computer" : L"Player 2", sidebar_left + 26, 395, muted, 14);
+
+    draw_text(dc, L"CONTROLS", sidebar_left + 26, 458, muted, 12, true);
+    draw_text(dc, L"Select a piece to see its legal moves.", sidebar_left + 26, 486, bright, 13);
+    draw_text(dc, L"Select a highlighted square to move.", sidebar_left + 26, 511, bright, 13);
+    draw_text(dc, L"Escape to quit.", sidebar_left + 26, 536, muted, 12);
+
+    draw_button(dc, sidebar_left + 22, 588, 1018, 640, L"New game", true);
+    draw_button(dc, sidebar_left + 22, 654, 1018, 706, versus_computer ? L"Switch to 2 players" : L"Play vs computer");
+    draw_text(dc, L"CHESSWIN  -  v1.0.0", sidebar_left + 26, 735, muted, 11, true);
 }
 
 void handle_square_click(int x, int y) {
@@ -606,11 +675,11 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         case WM_LBUTTONDOWN: {
             int x = GET_X_LPARAM(lparam);
             int y = GET_Y_LPARAM(lparam);
-            if (x >= 644 && x <= 740 && y >= 20 && y <= 58) {
+            if (x >= sidebar_left + 22 && x <= 1018 && y >= 588 && y <= 640) {
                 start_new_game();
                 return 0;
             }
-            if (x >= 644 && x <= 740 && y >= 64 && y <= 102) {
+            if (x >= sidebar_left + 22 && x <= 1018 && y >= 654 && y <= 706) {
                 versus_computer = !versus_computer;
                 start_new_game();
                 return 0;
