@@ -578,16 +578,16 @@ void paint_board(HDC dc) {
             if (piece != 0) {
                 const wchar_t* symbol = L"";
                 switch (piece_kind(piece)) {
-                    case 'k': symbol = L"♚"; break;
-                    case 'q': symbol = L"♛"; break;
-                    case 'r': symbol = L"♜"; break;
-                    case 'b': symbol = L"♝"; break;
-                    case 'n': symbol = L"♞"; break;
-                    case 'p': symbol = L"♟"; break;
+                    case 'k': symbol = is_white(piece) ? L"♔" : L"♚"; break;
+                    case 'q': symbol = is_white(piece) ? L"♕" : L"♛"; break;
+                    case 'r': symbol = is_white(piece) ? L"♖" : L"♜"; break;
+                    case 'b': symbol = is_white(piece) ? L"♗" : L"♝"; break;
+                    case 'n': symbol = is_white(piece) ? L"♘" : L"♞"; break;
+                    case 'p': symbol = is_white(piece) ? L"♙" : L"♟"; break;
                 }
                 COLORREF piece_color = is_white(piece) ? RGB(250, 250, 246) : RGB(30, 36, 39);
                 HFONT font = CreateFontW(53, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                    SYMBOL_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                     DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI Symbol");
                 HFONT old_font = static_cast<HFONT>(SelectObject(dc, font));
                 SetBkMode(dc, TRANSPARENT);
@@ -626,7 +626,7 @@ void paint_board(HDC dc) {
 
     draw_button(dc, sidebar_left + 22, 588, 1018, 640, L"New game", true);
     draw_button(dc, sidebar_left + 22, 654, 1018, 706, versus_computer ? L"Switch to 2 players" : L"Play vs computer");
-    draw_text(dc, L"CHESSWIN  -  v1.0.0", sidebar_left + 26, 735, muted, 11, true);
+    draw_text(dc, L"CHESSWIN  -  v1.0.2", sidebar_left + 26, 735, muted, 11, true);
 }
 
 void handle_square_click(int x, int y) {
