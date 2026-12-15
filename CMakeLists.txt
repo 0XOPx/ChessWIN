@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.20)
+project(chess_for_windows VERSION 1.0.0 LANGUAGES CXX)
+
+if(NOT WIN32)
+    message(FATAL_ERROR "chess for windows requires windows.")
+endif()
+
+add_executable(chess WIN32 src/main.cpp)
+target_compile_features(chess PRIVATE cxx_std_20)
+target_compile_definitions(chess PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(chess PRIVATE /W4 /permissive- /utf-8)
+    target_link_libraries(chess PRIVATE user32 gdi32)
+else()
+    target_link_libraries(chess PRIVATE user32 gdi32)
+endif()
+set_target_properties(chess PROPERTIES OUTPUT_NAME "chess for windows")
