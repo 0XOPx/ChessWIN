@@ -32,13 +32,14 @@ Both platform versions support the same chess rules and game modes.
 - cmake 3.20 or newer
 - a c++20 compiler
 - sdl2 and sdl2_ttf development packages
-- DejaVu Sans font
+- DejaVu Sans for interface text
+- Noto Sans Symbols 2 for chess pieces
 
 on debian or ubuntu:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential cmake libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core
+sudo apt-get install -y build-essential cmake libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core fonts-noto-core
 ```
 
 ## build
