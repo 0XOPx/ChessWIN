@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <windowsx.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -508,8 +509,8 @@ void paint_board(HDC dc) {
     fill_rect(dc, 0, 0, window_width, window_height, RGB(28, 31, 35));
     draw_text(dc, L"chess for windows", 24, 20, RGB(245, 245, 240), 25, true);
     draw_text(dc, status_text, 24, 52, RGB(192, 204, 194), 15);
-    draw_button(dc, 540, 20, 716, 58, L"new game");
-    draw_button(dc, 540, 64, 716, 102, versus_computer ? L"mode: vs computer" : L"mode: 2 players");
+    draw_button(dc, 644, 20, 740, 58, L"new game");
+    draw_button(dc, 644, 64, 740, 102, versus_computer ? L"vs computer" : L"2 players");
 
     for (int rank = 0; rank < 8; ++rank) {
         for (int file = 0; file < 8; ++file) {
@@ -605,11 +606,11 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         case WM_LBUTTONDOWN: {
             int x = GET_X_LPARAM(lparam);
             int y = GET_Y_LPARAM(lparam);
-            if (x >= 540 && x <= 716 && y >= 20 && y <= 58) {
+            if (x >= 644 && x <= 740 && y >= 20 && y <= 58) {
                 start_new_game();
                 return 0;
             }
-            if (x >= 540 && x <= 716 && y >= 64 && y <= 102) {
+            if (x >= 644 && x <= 740 && y >= 64 && y <= 102) {
                 versus_computer = !versus_computer;
                 start_new_game();
                 return 0;
