@@ -8,11 +8,26 @@ on:
   workflow_dispatch:
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: install linux dependencies
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - name: configure
         run: cmake -S . -B build -A x64
+        if: matrix.platform == 'windows'
+      - name: configure linux
+        if: matrix.platform == 'linux'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: build
         run: cmake --build build --config Release
