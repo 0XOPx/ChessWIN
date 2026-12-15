@@ -5,28 +5,34 @@ a native chess application for windows and linux, written in c++20.
 ## features
 
 - native windows desktop interface using the win32 api
-- native linux desktop interface using sdl2
-- click-to-move chessboard
-- legal move validation
-- check and checkmate detection
+- native linux desktop interface using sdl2 and sdl2_ttf
+- click-to-move chessboard with legal-move highlighting
+- legal move validation and check detection
+- checkmate and stalemate detection
+- castling on both sides
+- en passant captures
 - automatic queen promotion
-- local two-player mode on Linux
-- restart the game
+- computer opponent with minimax search
+- local two-player mode
+- restart the game and switch between computer and local play
 
-The Windows version additionally includes castling, en passant, and a computer opponent. The Linux client currently supports standard piece movement and local two-player games.
+Both platform versions support the same chess rules and game modes.
 
 ## requirements
 
 ### windows
+
 - windows 10 or newer
 - cmake 3.20 or newer
 - a c++20 compiler such as visual studio 2022
 
 ### linux
+
 - a desktop environment supported by sdl2
 - cmake 3.20 or newer
 - a c++20 compiler
-- sdl2 development package
+- sdl2 and sdl2_ttf development packages
+- DejaVu Sans font
 
 on debian or ubuntu:
 
@@ -59,12 +65,13 @@ cmake --build build --parallel
 - click one of your pieces to select it
 - click a highlighted square to move
 - click another friendly piece to change selection
-- click the new game area at the top-right to restart
+- use the top-right button to start a new game
+- use the top-right mode button to switch between the computer opponent and local two-player mode
 - press escape to quit
 
 ## releases
 
-creating and pushing a version tag beginning with `v` builds both platforms and attaches their archives to the matching GitHub Release.
+creating and pushing a version tag beginning with `v` builds both platforms and attaches their archives to the matching GitHub Release. Linux releases are distributed as `.tar.gz` archives and Windows releases as `.zip` archives.
 
 ## license
 
