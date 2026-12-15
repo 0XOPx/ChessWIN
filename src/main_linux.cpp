@@ -1,4 +1,5 @@
 #include <SDL2/SDL.h>
+#include <SDL2/SDL_ttf.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,6 +18,7 @@ bool finished = false;
 std::string status = "white to move";
 SDL_Window* window = nullptr;
 SDL_Renderer* renderer = nullptr;
+TTF_Font* font = nullptr;
 constexpr int tile = 88;
 constexpr int origin_x = 28;
 constexpr int origin_y = 92;
@@ -144,27 +146,28 @@ void update_status() {
     }
 }
 
-void draw_text_block(int x, int y, const std::string& value, int scale) {
-    for (unsigned char c : value) {
-        if (c == ' ') { x += 6 * scale; continue; }
-        for (int row = 0; row < 5; ++row) for (int col = 0; col < 4; ++col) {
-            unsigned int bit = (static_cast<unsigned int>(c) * 2654435761u + row * 17u + col * 31u);
-            if ((bit >> ((row * 4 + col) % 23)) & 1u) {
-                SDL_Rect pixel{x + col * scale, y + row * scale, scale, scale};
-                SDL_RenderFillRect(renderer, &pixel);
-            }
-        }
-        x += 6 * scale;
+void draw_text_block(int x, int y, const std::string& value, int size) {
+    if (!font) return;
+    TTF_SetFontSize(font, size);
+    SDL_Color color{245, 245, 240, 255};
+    SDL_Surface* surface = TTF_RenderUTF8_Blended(font, value.c_str(), color);
+    if (!surface) return;
+    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
+    if (texture) {
+        SDL_Rect destination{x, y, surface->w, surface->h};
+        SDL_RenderCopy(renderer, texture, nullptr, &destination);
+        SDL_DestroyTexture(texture);
     }
+    SDL_FreeSurface(surface);
 }
-
 void paint() {
     SDL_SetRenderDrawColor(renderer, 28, 31, 35, 255);
     SDL_RenderClear(renderer);
     SDL_SetRenderDrawColor(renderer, 245, 245, 240, 255);
-    draw_text_block(28, 24, "chess for linux", 4);
+    draw_text_block(28, 20, "chess for linux", 26);
     SDL_SetRenderDrawColor(renderer, 190, 205, 194, 255);
-    draw_text_block(28, 58, status, 2);
+    draw_text_block(28, 58, status, 16);
+    draw_text_block(620, 24, "new game", 16);
     for (int r = 0; r < 8; ++r) for (int f = 0; f < 8; ++f) {
         int s = at(f, r);
         SDL_Color color = (f + r) % 2 == 0 ? SDL_Color{232,224,202,255} : SDL_Color{105,139,112,255};
@@ -181,11 +184,11 @@ void paint() {
             SDL_Rect center{piece.x + 8, piece.y + 8, 26, 36};
             SDL_RenderFillRect(renderer, &center);
             SDL_SetRenderDrawColor(renderer, 30, 35, 32, 255);
-            draw_text_block(square.x + 35, square.y + 35, std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(board[s])))), 3);
+            draw_text_block(square.x + 37, square.y + 32, std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(board[s])))), 24);
         }
     }
     SDL_SetRenderDrawColor(renderer, 185, 195, 188, 255);
-    draw_text_block(28, 814, "click a piece then a highlighted square", 2);
+    draw_text_block(28, 814, "click a piece then a highlighted square", 16);
     SDL_RenderPresent(renderer);
 }
 
@@ -219,11 +222,14 @@ void click_board(int x, int y) {
 
 int main(int argc, char** argv) {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return 1;
+    if (TTF_Init() != 0) { SDL_Quit(); return 1; }
+    font = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20);
+    if (!font) { TTF_Quit(); SDL_Quit(); return 1; }
     window = SDL_CreateWindow("chess for linux", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 760, 860, SDL_WINDOW_SHOWN);
-    if (!window) { SDL_Quit(); return 1; }
+    if (!window) { TTF_CloseFont(font); TTF_Quit(); SDL_Quit(); return 1; }
     renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
-    if (!renderer) { SDL_DestroyWindow(window); SDL_Quit(); return 1; }
+    if (!renderer) { SDL_DestroyWindow(window); TTF_CloseFont(font); TTF_Quit(); SDL_Quit(); return 1; }
     reset();
     update_status();
     paint();
@@ -243,6 +249,8 @@ int main(int argc, char** argv) {
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
+    TTF_CloseFont(font);
+    TTF_Quit();
     SDL_Quit();
     return 0;
 }
