@@ -15,37 +15,59 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
     steps:
       - name: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-
-      - name: configure
+      - name: install linux dependencies
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: configure windows
+        if: matrix.platform == 'windows'
         run: cmake -S . -B build -A x64
-
+      - name: configure linux
+        if: matrix.platform == 'linux'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: build
         run: cmake --build build --config Release
-
-      - name: package
-        id: package
+      - name: package windows
+        if: matrix.platform == 'windows'
         shell: pwsh
-        run: |
-          $exe = "build/Release/chess for windows.exe"
-          if (!(Test-Path $exe)) {
-            throw "Build output was not found: $exe"
-          }
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $archive = "chess-for-windows-$tag-windows-x64.zip"
-          Compress-Archive -Path $exe -DestinationPath $archive
-          "archive=$archive" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        run: Compress-Archive -Path "build/Release/chess for windows.exe" -DestinationPath "chess-for-windows-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}-windows-x64.zip"
+      - name: package linux
+        if: matrix.platform == 'linux'
+        run: tar -czf "chess-for-linux-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}-linux-x64.tar.gz" -C build chess-for-linux
+      - name: upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chess-${{ matrix.platform }}
+          path: ${{ matrix.platform == 'windows' && format('chess-for-windows-{0}-windows-x64.zip', github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name) || format('chess-for-linux-{0}-linux-x64.tar.gz', github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name) }}
+          if-no-files-found: error
 
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
       - name: publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           name: chess for windows ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           generate_release_notes: true
-          files: ${{ steps.package.outputs.archive }}
+          files: release-assets/*
